@@ -1,4 +1,4 @@
-import os
+import os import asyncio
 import random
 import logging
 
@@ -321,7 +321,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def main():
+async def main():
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
@@ -330,13 +330,25 @@ def main():
     app.add_handler(CommandHandler("cancelveto", cancel_veto))
     app.add_handler(CallbackQueryHandler(button_handler))
 
-    app.run_webhook(
+    await app.initialize()
+    await app.start()
+
+    await app.updater.start_webhook(
         listen="0.0.0.0",
         port=PORT,
         url_path="telegram",
         webhook_url=f"{BASE_URL}/telegram",
     )
 
+    print("BOT STARTED")
+
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await app.updater.stop()
+        await app.stop()
+        await app.shutdown()
+
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
