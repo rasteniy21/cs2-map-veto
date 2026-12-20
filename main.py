@@ -44,7 +44,6 @@ TURNS = [
     ("pick", "B"),
     ("ban", "A"),
     ("ban", "B"),
-]
     ("ban", "A"),
     ("ban", "B"),
     ("pick", "A"),
