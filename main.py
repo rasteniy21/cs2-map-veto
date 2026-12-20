@@ -93,13 +93,12 @@ async def show_turn(chat_id, context, game):
     if game["captains"]["A"] is None or game["captains"]["B"] is None:
         await context.bot.send_message(
             chat_id,
-            "Ожидаю регистрации обоих капитанов.\n"
-            "Капитан первой команды: /captain A\n"
-            "Капитан второй команды: /captain B",
+            "Ожидаю регистрации обоих капитанов."
         )
         return
 
-    if        decider = game["remaining"][0]
+    if game["turn_index"] >= len(TURNS):
+        decider = game["remaining"][0]
 
         await context.bot.send_message(
             chat_id,
@@ -113,13 +112,12 @@ async def show_turn(chat_id, context, game):
 
             side_team = side_info["team"]
             side = side_info["side"]
-
             other_team = opposite(side_team)
             other_side = "T" if side == "CT" else "CT"
 
             caption = (
                 f"🗺 {map_name.upper()}\n\n"
-                f"{team_name(game, team)} — PICK\n\n"
+                f"{team_name(game, team)} — PICK\n"
                 f"{team_name(game, side_team)} — {side}\n"
                 f"{team_name(game, other_team)} — {other_side}"
             )
@@ -133,30 +131,14 @@ async def show_turn(chat_id, context, game):
         decider_side = random.choice(["CT", "T"])
         other_side = "T" if decider_side == "CT" else "CT"
 
-        caption = (
-            f"🏆 DECIDER: {decider.upper()}\n\n"
-            f"{team_name(game, 'A')} — {decider_side}\n"
-            f"{team_name(game, 'B')} — {other_side}"
-        )
-
         await context.bot.send_photo(
             chat_id=chat_id,
             photo=MAP_IMAGES[decider],
-            caption=caption
-        )
-        return 
-            if game["turn_index"] >= len(TURNS):
-        decider = game["remaining"][0]
-        a_side = random.choice(["CT", "T"])
-        b_side = "T" if a_side == "CT" else "CT"
-
-        await context.bot.send_message(
-            chat_id,
-            "🏁 ВЕТО ЗАВЕРШЕНО!\n\n"
-            f"DECIDER: {decider}\n"
-            f"{team_name(game, 'A')}: {a_side}\n"
-            f"{team_name(game, 'B')}: {b_side}\n\n"
-            "Удачной игры!",
+            caption=(
+                f"🏆 DECIDER: {decider.upper()}\n\n"
+                f"{team_name(game, 'A')} — {decider_side}\n"
+                f"{team_name(game, 'B')} — {other_side}"
+            )
         )
         return
 
@@ -165,12 +147,13 @@ async def show_turn(chat_id, context, game):
     game["current_team"] = team
 
     buttons = []
+
     for i, map_name in enumerate(MAPS):
         if map_name in game["remaining"]:
             buttons.append(
                 InlineKeyboardButton(
                     map_name,
-                    callback_data=f"{action}:{i}",
+                    callback_data=f"{action}:{i}"
                 )
             )
 
@@ -183,9 +166,8 @@ async def show_turn(chat_id, context, game):
 
     await context.bot.send_message(
         chat_id,
-        f"🎮 {team_name(game, team)} — {action_name}\n"
-        f"Капитан команды {team} должен сделать ход.",
-        reply_markup=InlineKeyboardMarkup(keyboard),
+        f"🎮 {team_name(game, team)} — {action_name}",
+        reply_markup=InlineKeyboardMarkup(keyboard)
     )
 
 
