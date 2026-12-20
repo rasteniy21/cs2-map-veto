@@ -18,7 +18,6 @@ BASE_URL = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
 PORT = int(os.environ.get("PORT", "10000"))
 
 MAPS = [
-   
     "Ancient",
     "Anubis",
     "Cache",
@@ -27,6 +26,7 @@ MAPS = [
     "Mirage",
     "Nuke",
 ]
+
 MAP_IMAGES = {
     "Ancient": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_ancient_1_png.png",
     "Anubis": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_anubis_1_png.png",
@@ -35,41 +35,16 @@ MAP_IMAGES = {
     "Inferno": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_inferno_1_png.png",
     "Mirage": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_mirage_1_png.png",
     "Nuke": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_nuke_1_png.png",
- }
+}
+
 TURNS = [
-            ("ban", "A"),
+    ("ban", "A"),
     ("ban", "B"),
     ("pick", "A"),
     ("pick", "B"),
     ("ban", "A"),
     ("ban", "B"),
 ]
-        await context.bot.send_message(
-        
-
-            await context.bot.send_photo(
-                chat_id=chat_id,
-                photo=MAP_IMAGES[map_name],
-                caption=caption
-            )
-
-        # DECIDER
-        decider_side = random.choice(["CT", "T"])
-        other_side = "T" if decider_side == "CT" else "CT"
-
-        caption = (
-            f"🏆 DECIDER: {decider.upper()}\n\n"
-            f"{team_name(game, 'A')} — {decider_side}\n"
-            f"{team_name(game, 'B')} — {other_side}"
-        )
-
-        await context.bot.send_photo(
-            chat_id=chat_id,
-            photo=MAP_IMAGES[decider],
-            caption=caption
-        )
-
-        return
     ("ban", "A"),
     ("ban", "B"),
     ("pick", "A"),
