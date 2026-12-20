@@ -1,0 +1,221 @@
+
+import os
+import re
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    ContextTypes,
+)
+
+BOT_TOKEN = os.environ["BOT_TOKEN"]
+PORT = int(os.environ.get("PORT", 10000))
+BASE_URL = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
+
+MAPS = [
+    "Ancient",
+    "Anubis",
+    "Cache",
+    "Dust II",
+    "Inferno",
+    "Mirage",
+    "Nuke",
+]
+
+games = {}
+
+
+def get_keyboard(maps):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(m, callback_data=f"ban:{i}")]
+        for i, m in enumerate(maps)
+    ])
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🎮 CS2 MAP VETO\n\n"
+        "Начать veto:\n"
+        "/veto Команда1 vs Команда2\n\n"
+        "Карты: Ancient, Anubis, Cache, Dust II, "
+        "Inferno, Mirage, Nuke"
+    )
+
+
+async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text(
+            "Укажи соперников:\n/veto Team A vs Team B"
+        )
+        return
+
+    names = re.split(
+        r"\s+(?:vs|против)\s+|\s*\|\s*",
+        " ".join(context.args),
+        flags=re.IGNORECASE
+    )
+
+    if len(names) != 2 or not all(n.strip() for n in names):
+        await update.message.reply_text(
+            "Формат: /veto Team A vs Team B"
+        )
+        return
+
+    teams = [n.strip() for n in names]
+
+    games[update.effective_chat.id] = {
+        "teams": teams,
+        "maps": MAPS.copy(),
+        "turn": 0,
+        "bans": [],
+    }
+
+    await show_turn(update, context)
+
+
+async def show_turn(update, context):
+    chat_id = update.effective_chat.id
+    game = games[chat_id]
+    turn = game["turn"]
+
+    if turn >= 6:
+        await show_side(update, context)
+        return
+
+    team = game["teams"][turn % 2]
+
+    text = (
+        "🎮 CS2 MAP VETO\n\n"
+        f"⚔️ {game['teams'][0]} vs {game['teams'][1]}\n\n"
+        f"🚫 Ход команды: {team}\n"
+        "Выберите карту для бана:\n\n"
+        f"Осталось карт: {len(game['maps'])}"
+    )
+
+    keyboard = get_keyboard(game["maps"])
+
+    if update.callback_query:
+        await update.callback_query.edit_message_text(
+            text, reply_markup=keyboard
+        )
+    else:
+        await update.effective_message.reply_text(
+            text, reply_markup=keyboard
+        )
+
+
+async def show_side(update, context):
+    game = games[update.effective_chat.id]
+
+    last_ban_team = (game["turn"] - 1) % 2
+    side_team = 1 - last_ban_team
+    game["side_team"] = side_team
+
+    text = (
+        "🏆 VETO завершён!\n\n"
+        f"🗺 Итоговая карта: {game['maps'][0]}\n\n"
+        f"🎯 {game['teams'][side_team]}, выберите сторону:"
+    )
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🔵 CT", callback_data="side:CT"),
+            InlineKeyboardButton("🔴 T", callback_data="side:T"),
+        ]
+    ])
+
+    if update.callback_query:
+        await update.callback_query.edit_message_text(
+            text, reply_markup=keyboard
+        )
+    else:
+        await update.effective_message.reply_text(
+            text, reply_markup=keyboard
+        )
+
+
+async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    chat_id = query.message.chat_id
+    game = games.get(chat_id)
+
+    if not game:
+        await query.edit_message_text(
+            "Матч не найден. Начните новый: /veto"
+        )
+        return
+
+    data = query.data
+
+    if data.startswith("ban:"):
+        if game["turn"] >= 6:
+            return
+
+        index = int(data.split(":")[1])
+
+        if index < 0 or index >= len(game["maps"]):
+            return
+
+        team = game["teams"][game["turn"] % 2]
+        removed = game["maps"].pop(index)
+
+        game["bans"].append((team, removed))
+        game["turn"] += 1
+
+        ban_text = (
+            f"🚫 {team} забанила карту: {removed}"
+        )
+
+        if game["turn"] < 6:
+            await query.edit_message_text(ban_text)
+            await show_turn(update, context)
+        else:
+            await query.edit_message_text(ban_text)
+            await show_side(update, context)
+
+    elif data.startswith("side:"):
+        side = data.split(":")[1]
+        team_index = game["side_team"]
+        team = game["teams"][team_index]
+        opponent = game["teams"][1 - team_index]
+        opposite = "T" if side == "CT" else "CT"
+
+        text = (
+            "🏆 MAP VETO ЗАВЕРШЁН!\n\n"
+            f"⚔️ {game['teams'][0]} vs {game['teams'][1]}\n\n"
+            f"🗺 Карта: {game['maps'][0]}\n\n"
+            f"🔵 {team} начинает за {side}\n"
+            f"🔴 {opponent} начинает за {opposite}\n\n"
+            "Удачной игры! 🎮"
+        )
+
+        await query.edit_message_text(text)
+        del games[chat_id]
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    games.pop(update.effective_chat.id, None)
+    await update.message.reply_text("Матч отменён. /veto — новый матч.")
+
+
+def main():
+    app = Application.builder().token(BOT_TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("veto", veto))
+    app.add_handler(CommandHandler("cancel", cancel))
+    app.add_handler(CallbackQueryHandler(button))
+
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=PORT,
+        url_path="telegram",
+        webhook_url=f"{BASE_URL}/telegram",
+    )
+
+
+if __name__ == "__main__":
+    main()
