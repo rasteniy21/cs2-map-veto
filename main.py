@@ -18,6 +18,15 @@ BASE_URL = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
 PORT = int(os.environ.get("PORT", "10000"))
 
 MAPS = [
+    MAP_IMAGES = {
+    "Ancient": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_ancient_1_png.png",
+    "Anubis": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_anubis_1_png.png",
+    "Cache": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_cache_1_png.png",
+    "Dust II": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_dust2_1_png.png",
+    "Inferno": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_inferno_1_png.png",
+    "Mirage": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_mirage_1_png.png",
+    "Nuke": "https://raw.githubusercontent.com/MurkyYT/cs2-map-icons/main/images/thumbs/de_nuke_1_png.png",
+}
     "Ancient",
     "Anubis",
     "Cache",
@@ -28,6 +37,55 @@ MAPS = [
 ]
 
 TURNS = [
+            decider = game["remaining"][0]
+
+        await context.bot.send_message(
+            chat_id,
+            f"🏆 FINAL VETO\n\n"
+            f"{team_name(game, 'A')} VS {team_name(game, 'B')}"
+        )
+
+        # Две выбранные карты
+        for team in ("A", "B"):
+            map_name = game["picks"][team]
+            side_info = game["sides"][map_name]
+
+            side_team = side_info["team"]
+            side = side_info["side"]
+
+            other_team = opposite(side_team)
+            other_side = "T" if side == "CT" else "CT"
+
+            caption = (
+                f"🗺 {map_name.upper()}\n\n"
+                f"{team_name(game, team)} — PICK\n\n"
+                f"{team_name(game, side_team)} — {side}\n"
+                f"{team_name(game, other_team)} — {other_side}"
+            )
+
+            await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=MAP_IMAGES[map_name],
+                caption=caption
+            )
+
+        # DECIDER
+        decider_side = random.choice(["CT", "T"])
+        other_side = "T" if decider_side == "CT" else "CT"
+
+        caption = (
+            f"🏆 DECIDER: {decider.upper()}\n\n"
+            f"{team_name(game, 'A')} — {decider_side}\n"
+            f"{team_name(game, 'B')} — {other_side}"
+        )
+
+        await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=MAP_IMAGES[decider],
+            caption=caption
+        )
+
+        return
     ("ban", "A"),
     ("ban", "B"),
     ("pick", "A"),
