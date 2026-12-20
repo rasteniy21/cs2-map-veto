@@ -87,8 +87,6 @@ async def show_turn(chat_id, context, game):
                 f"🗺 {map_name.upper()}\n\n"
                 f"{team_name(game, team)} — PICK\n"
                 f"{team_name(game, side_team)} — {side}\n"
-                f"{team_name(game, other_team)} — {other_side}"
-            )
 
             await context.bot.send_photo(
                 chat_id=chat_id,
@@ -96,16 +94,12 @@ async def show_turn(chat_id, context, game):
                 caption=caption
             )
 
-        decider_side = random.choice(["CT", "T"])
-        other_side = "T" if decider_side == "CT" else "CT"
-
         await context.bot.send_photo(
             chat_id=chat_id,
             photo=MAP_IMAGES[decider],
-            caption=(
-                f"🏆 DECIDER: {decider.upper()}\n\n"
-                f"{team_name(game, 'A')} — {decider_side}\n"
-                f"{team_name(game, 'B')} — {other_side}"
+            caption = (
+    f"🏆 DECIDER: {decider.upper()}\n\n"
+    f"🔪 KNIFE ROUND"
             )
         )
         return
