@@ -44,12 +44,6 @@ TURNS = [
     ("pick", "B"),
     ("ban", "A"),
     ("ban", "B"),
-    ("ban", "A"),
-    ("ban", "B"),
-    ("pick", "A"),
-    ("pick", "B"),
-    ("ban", "A"),
-    ("ban", "B"),
 ]
 
 GAMES = {}
