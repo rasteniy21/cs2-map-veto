@@ -87,6 +87,7 @@ async def show_turn(chat_id, context, game):
                 f"🗺 {map_name.upper()}\n\n"
                 f"{team_name(game, team)} — PICK\n"
                 f"{team_name(game, side_team)} — {side}\n"
+            )
 
             await context.bot.send_photo(
                 chat_id=chat_id,
