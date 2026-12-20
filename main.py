@@ -45,28 +45,7 @@ TURNS = [
     ("ban", "B"),
 ]
         await context.bot.send_message(
-            chat_id,
-            f"🏆 FINAL VETO\n\n"
-            f"{team_name(game, 'A')} VS {team_name(game, 'B')}"
-        )
-
-        # Две выбранные карты
-        for team in ("A", "B"):
-            map_name = game["picks"][team]
-            side_info = game["sides"][map_name]
-
-            side_team = side_info["team"]
-            side = side_info["side"]
-
-            other_team = opposite(side_team)
-            other_side = "T" if side == "CT" else "CT"
-
-            caption = (
-                f"🗺 {map_name.upper()}\n\n"
-                f"{team_name(game, team)} — PICK\n\n"
-                f"{team_name(game, side_team)} — {side}\n"
-                f"{team_name(game, other_team)} — {other_side}"
-            )
+        
 
             await context.bot.send_photo(
                 chat_id=chat_id,
@@ -120,7 +99,53 @@ async def show_turn(chat_id, context, game):
         )
         return
 
-    if game["turn_index"] >= len(TURNS):
+    if        decider = game["remaining"][0]
+
+        await context.bot.send_message(
+            chat_id,
+            f"🏆 FINAL VETO\n\n"
+            f"{team_name(game, 'A')} VS {team_name(game, 'B')}"
+        )
+
+        for team in ("A", "B"):
+            map_name = game["picks"][team]
+            side_info = game["sides"][map_name]
+
+            side_team = side_info["team"]
+            side = side_info["side"]
+
+            other_team = opposite(side_team)
+            other_side = "T" if side == "CT" else "CT"
+
+            caption = (
+                f"🗺 {map_name.upper()}\n\n"
+                f"{team_name(game, team)} — PICK\n\n"
+                f"{team_name(game, side_team)} — {side}\n"
+                f"{team_name(game, other_team)} — {other_side}"
+            )
+
+            await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=MAP_IMAGES[map_name],
+                caption=caption
+            )
+
+        decider_side = random.choice(["CT", "T"])
+        other_side = "T" if decider_side == "CT" else "CT"
+
+        caption = (
+            f"🏆 DECIDER: {decider.upper()}\n\n"
+            f"{team_name(game, 'A')} — {decider_side}\n"
+            f"{team_name(game, 'B')} — {other_side}"
+        )
+
+        await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=MAP_IMAGES[decider],
+            caption=caption
+        )
+        return 
+            if game["turn_index"] >= len(TURNS):
         decider = game["remaining"][0]
         a_side = random.choice(["CT", "T"])
         b_side = "T" if a_side == "CT" else "CT"
