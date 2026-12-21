@@ -117,7 +117,9 @@ def create_game(team_a, team_b, match_format):
 
 async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not STATS:
-        await update.message.reply_text("Статистика пока пустая.")
+        await update.message.reply_text(
+            "📊 Статистика пока пустая."
+        )
         return
 
     lines = ["📊 СТАТИСТИКА КОМАНД\n"]
@@ -137,8 +139,10 @@ async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         picks = data.get("picks", {})
+
         if picks:
             lines.append("🗺 Частые пики:")
+
             for map_name, count in sorted(
                 picks.items(),
                 key=lambda item: item[1],
@@ -147,8 +151,10 @@ async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 lines.append(f"  {map_name}: {count}")
 
         bans = data.get("bans", {})
+
         if bans:
             lines.append("🚫 Частые баны:")
+
             for map_name, count in sorted(
                 bans.items(),
                 key=lambda item: item[1],
@@ -159,6 +165,43 @@ async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append("")
 
     await update.message.reply_text("\n".join(lines))
+
+
+async def resetstat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    user = update.effective_user
+
+    if chat.type not in ("group", "supergroup"):
+        await update.message.reply_text(
+            "Сбрасывать статистику можно только в группе."
+        )
+        return
+
+    member = await context.bot.get_chat_member(chat.id, user.id)
+
+    if member.status not in ("administrator", "creator"):
+        await update.message.reply_text(
+            "⛔ Только администратор группы может сбросить статистику."
+        )
+        return
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "Да, сбросить",
+                callback_data="resetstat:yes",
+            ),
+            InlineKeyboardButton(
+                "Отмена",
+                callback_data="resetstat:no",
+            ),
+        ]
+    ])
+
+    await update.message.reply_text(
+        "⚠️ Ты уверен, что хочешь полностью сбросить статистику всех команд?",
+        reply_markup=keyboard,
+    )
 
 
 async def show_turn(chat_id, context, game):
@@ -385,6 +428,32 @@ async def button_handler(
     chat_id = query.message.chat_id
     user_id = query.from_user.id
 
+    if query.data.startswith("resetstat:"):
+        if query.data == "resetstat:no":
+            await query.edit_message_text(
+                "Сброс статистики отменён."
+            )
+            return
+
+        member = await context.bot.get_chat_member(
+            chat_id,
+            user_id,
+        )
+
+        if member.status not in ("administrator", "creator"):
+            await query.edit_message_text(
+                "⛔ Только администратор может сбросить статистику."
+            )
+            return
+
+        STATS.clear()
+        save_stats()
+
+        await query.edit_message_text(
+            "🗑 Статистика всех команд сброшена!"
+        )
+        return
+
     if query.data.startswith("format:"):
         pending = context.chat_data.get("pending_veto")
 
@@ -409,6 +478,9 @@ async def button_handler(
 
         match_format = query.data.split(":")[1]
 
+        if match_format not in ("bo1", "bo3", "bo5"):
+            return
+
         GAMES[chat_id] = create_game(
             pending["A"],
             pending["B"],
@@ -428,7 +500,9 @@ async def button_handler(
         return
 
     if chat_id not in GAMES:
-        await query.edit_message_text("Это вето уже неактивно.")
+        await query.edit_message_text(
+            "Это вето уже неактивно."
+        )
         return
 
     game = GAMES[chat_id]
@@ -466,7 +540,9 @@ async def button_handler(
         return
 
     if game["phase"] not in ("ban", "pick"):
-        await query.edit_message_text("Сейчас ход недоступен.")
+        await query.edit_message_text(
+            "Сейчас ход недоступен."
+        )
         return
 
     turns = game["turns"]
@@ -549,13 +625,17 @@ async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
 
     if chat_id not in GAMES:
-        await update.message.reply_text("Нет активного матча.")
+        await update.message.reply_text(
+            "Нет активного матча."
+        )
         return
 
     game = GAMES[chat_id]
 
     if game["turn_index"] < len(game["turns"]):
-        await update.message.reply_text("Сначала завершите вето.")
+        await update.message.reply_text(
+            "Сначала завершите вето."
+        )
         return
 
     if (
@@ -643,6 +723,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Результат:\n"
         "/r A или /r B\n\n"
         "Статистика: /stat\n"
+        "Сброс статистики: /resetstat\n"
         "Отменить вето: /cancelveto"
     )
 
@@ -659,6 +740,7 @@ async def main():
     app.add_handler(CommandHandler("result", result))
     app.add_handler(CommandHandler("r", result))
     app.add_handler(CommandHandler("stat", stat))
+    app.add_handler(CommandHandler("resetstat", resetstat))
     app.add_handler(CallbackQueryHandler(button_handler))
 
     await app.initialize()
