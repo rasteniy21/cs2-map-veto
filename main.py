@@ -405,7 +405,49 @@ async def button_handler(
 
     chat_id = query.message.chat_id
     user_id = query.from_user.id
+    
+    if query.data.startswith("format:"):
+        pending = context.chat_data.get("pending_veto")
 
+        if not pending:
+            await query.edit_message_text(
+                "Создание этого матча уже отменено."
+            )
+            return
+
+        if user_id != pending["creator"]:
+            await query.answer(
+                "Выбрать формат может только создатель матча.",
+                show_alert=True,
+            )
+            return
+
+        if chat_id in GAMES:
+            await query.edit_message_text(
+                "В этом чате уже есть активное вето."
+            )
+            context.chat_data.pop("pending_veto", None)
+            return
+
+        match_format = query.data.split(":")[1]
+
+        GAMES[chat_id] = create_game(
+            pending["A"],
+            pending["B"],
+            match_format,
+        )
+
+        context.chat_data.pop("pending_veto", None)
+
+        await query.edit_message_text(
+            f"⚔️ ВЕТО {match_format.upper()}\n\n"
+            f"Команда A: {pending['A']}\n"
+            f"Команда B: {pending['B']}\n\n"
+            "Теперь капитаны должны зарегистрироваться:\n"
+            "/captain A\n"
+            "/captain B"
+        )
+        return
     if chat_id not in GAMES:
         await query.edit_message_text("Это вето уже неактивно.")
         return
