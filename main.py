@@ -56,22 +56,24 @@ def normalize_name(name):
 
 
 async def ensure_team(chat_id, name, user_id=None):
+    """
+    Создаёт команду или возвращает уже существующую.
+    normalized_name — GENERATED COLUMN, поэтому не вставляем его вручную.
+    """
     name = name.strip()
-    normalized = normalize_name(name)
 
     async with DB_POOL.acquire() as conn:
         row = await conn.fetchrow(
             """
             INSERT INTO public.registered_teams
-                (id, name, normalized_name, registered_by, chat_id)
+                (id, name, registered_by, chat_id)
             VALUES
-                (nextval('public.registered_teams_id_seq'), $1, $2, $3, $4)
+                (nextval('public.registered_teams_id_seq'), $1, $2, $3)
             ON CONFLICT (chat_id, normalized_name)
             DO UPDATE SET name = public.registered_teams.name
             RETURNING id, name, normalized_name, chat_id
             """,
             name,
-            normalized,
             user_id,
             chat_id,
         )
@@ -403,7 +405,7 @@ async def check_admin(update, context):
     chat = update.effective_chat
     user = update.effective_user
 
-    if not chat or chat.type not in ("group", "supergroup"):
+    if not chat or not user or chat.type not in ("group", "supergroup"):
         return False
 
     member = await context.bot.get_chat_member(chat.id, user.id)
@@ -575,8 +577,12 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("Нужно указать две разные команды.")
             return
 
-        team_a = await ensure_team(chat.id, team_a_name, update.effective_user.id)
-        team_b = await ensure_team(chat.id, team_b_name, update.effective_user.id)
+        team_a = await ensure_team(
+            chat.id, team_a_name, update.effective_user.id
+        )
+        team_b = await ensure_team(
+            chat.id, team_b_name, update.effective_user.id
+        )
 
     elif not await get_teams(chat.id):
         await update.message.reply_text(
@@ -1086,7 +1092,7 @@ async def resetstat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not await check_admin(update, context):
         await update.message.reply_text(
-            "Сбрасывать статистику могут только администраторы."
+            "Сбрасывать статистику могут только администраторы групп."
         )
         return
 
