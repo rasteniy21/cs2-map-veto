@@ -193,6 +193,7 @@ def make_veto_card(game, decider):
 
     return output
 
+
 async def show_turn(chat_id, context, game):
     if game["captains"]["A"] is None or game["captains"]["B"] is None:
         await context.bot.send_message(
@@ -201,44 +202,18 @@ async def show_turn(chat_id, context, game):
         )
         return
 
-    
-if game["turn_index"] >= len(TURNS):
-    decider = game["remaining"][0]
+    if game["turn_index"] >= len(TURNS):
+        decider = game["remaining"][0]
 
-    card = make_veto_card(game, decider)
+        card = make_veto_card(game, decider)
 
-  await context.bot.send_photo(
-    chat_id=chat_id,
-    photo=card,
-    caption=(
-        f"🏆 FINAL VETO\n"
-        f"{team_name(game, 'A')} VS "
-        f"{team_name(game, 'B')}"
-    )
-)
-
-for team in ("A", "B"):
-    map_name = game["picks"][team]
-    side_info = game["sides"][map_name]
-
-    side_team = side_info["team"]
-    side = side_info["side"]
-    other_team = opposite(side_team)
-    other_side = "T" if side == "CT" else "CT"
-
-    caption = (
-        f"🗺 {map_name.upper()}\n\n"
-        f"{team_name(game, team)} — PICK\n"
-        f"{team_name(game, side_team)} — {side}\n"
-    )
-
-    await context.bot.send_photo(
-        chat_id=chat_id,
-        photo=MAP_IMAGES[map_name],
-        # ... остальной код
-            caption = (
-    f"🏆 DECIDER: {decider.upper()}\n\n"
-    f"🔪 KNIFE ROUND"
+        await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=card,
+            caption=(
+                f"🏆 FINAL VETO\n"
+                f"{team_name(game, 'A')} VS "
+                f"{team_name(game, 'B')}"
             )
         )
         return
@@ -270,6 +245,7 @@ for team in ("A", "B"):
         f"🎮 {team_name(game, team)} — {action_name}",
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
+
 
 
 async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
