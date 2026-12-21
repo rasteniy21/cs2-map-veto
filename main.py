@@ -612,7 +612,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/captain B\n\n"
         "Отменить вето: /cancelveto"
     )
-    async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     user_id = update.effective_user.id
 
