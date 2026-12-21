@@ -576,6 +576,7 @@ async def main():
     app.add_handler(CommandHandler("v", veto))
     app.add_handler(CommandHandler("veto", veto))
     app.add_handler(CommandHandler("captain", captain))
+    app.add_handler(CommandHandler("c", captain))
     app.add_handler(CommandHandler("cancelveto", cancel_veto))
     app.add_handler(CallbackQueryHandler(button_handler))
 
