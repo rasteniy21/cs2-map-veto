@@ -418,7 +418,8 @@ async def main():
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("veto", veto))
+    application.add_handler(CommandHandler("v", veto))
+    application.add_handler(CommandHandler("veto", veto))
     app.add_handler(CommandHandler("captain", captain))
     app.add_handler(CommandHandler("cancelveto", cancel_veto))
     app.add_handler(CallbackQueryHandler(button_handler))
