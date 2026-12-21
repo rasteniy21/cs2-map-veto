@@ -1,4 +1,5 @@
 import os
+import json
 import asyncio
 import random
 import logging
@@ -47,6 +48,26 @@ TURNS = [
 ]
 
 GAMES = {}
+STATS_FILE = "stats.json"
+
+
+def load_stats():
+    if os.path.exists(STATS_FILE):
+        try:
+            with open(STATS_FILE, "r", encoding="utf-8") as file:
+                return json.load(file)
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+    return {}
+
+
+def save_stats():
+    with open(STATS_FILE, "w", encoding="utf-8") as file:
+        json.dump(STATS, file, ensure_ascii=False, indent=4)
+
+
+STATS = load_stats()
 
 
 def team_name(game, team):
@@ -567,6 +588,86 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/captain B\n\n"
         "Отменить вето: /cancelveto"
     )
+    async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    user_id = update.effective_user.id
+
+    if chat_id not in GAMES:
+        await update.message.reply_text(
+            "Нет активного матча."
+        )
+        return
+
+    game = GAMES[chat_id]
+
+    if game["turn_index"] < len(game["turns"]):
+        await update.message.reply_text(
+            "Сначала завершите вето."
+        )
+        return
+
+    if len(context.args) != 1 or context.args[0].upper() not in ("A", "B"):
+        await update.message.reply_text(
+            "Используй: /result A или /result B"
+        )
+        return
+
+    winner = context.args[0].upper()
+
+    if user_id not in (
+        game["captains"]["A"],
+        game["captains"]["B"],
+    ):
+        await update.message.reply_text(
+            "Результат может записать только капитан."
+        )
+        return
+
+    if game.get("result_saved"):
+        await update.message.reply_text(
+            "Результат этого матча уже записан."
+        )
+        return
+
+    loser = "B" if winner == "A" else "A"
+
+    for team in (winner, loser):
+        name = team_name(game, team)
+
+        if name not in STATS:
+            STATS[name] = {
+                "matches": 0,
+                "wins": 0,
+                "losses": 0,
+                "picks": {},
+                "bans": {},
+            }
+
+    STATS[team_name(game, winner)]["matches"] += 1
+    STATS[team_name(game, winner)]["wins"] += 1
+
+    STATS[team_name(game, loser)]["matches"] += 1
+    STATS[team_name(game, loser)]["losses"] += 1
+
+    for pick in game["picks"]:
+        name = team_name(game, pick["team"])
+        map_name = pick["map"]
+
+        STATS[name]["picks"][map_name] = (
+            STATS[name]["picks"].get(map_name, 0) + 1
+        )
+
+    for ban in game["bans"]:
+        # Баны пока учитываем отдельно в следующем обновлении.
+        pass
+
+    save_stats()
+    game["result_saved"] = True
+
+    await update.message.reply_text(
+        f"🏆 Победитель: {team_name(game, winner)}!\n"
+        "Статистика обновлена."
+    )
 
 
 async def main():
@@ -579,6 +680,8 @@ async def main():
     app.add_handler(CommandHandler("c", captain))
     app.add_handler(CommandHandler("cancelveto", cancel_veto))
     app.add_handler(CallbackQueryHandler(button_handler))
+    application.add_handler(CommandHandler("result", result))
+    application.add_handler(CommandHandler("r", result))
 
     await app.initialize()
     await app.start()
