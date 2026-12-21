@@ -243,95 +243,6 @@ async def show_turn(chat_id, context, game):
         reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
-
-async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat = update.effective_chat
-
-    if chat.type not in ("group", "supergroup"):
-        await update.message.reply_text(
-            "Создавай вето в групповом чате."
-        )
-        return
-
-    if len(context.args) < 3:
-        await update.message.reply_text(
-            "Формат команды:\n"
-            "/v bo1 Team A vs Team B\n"
-            "/v bo3 Team A vs Team B\n"
-            "/v bo5 Team A vs Team B"
-        )
-        return
-
-    match_format = context.args[0].lower()
-    text = " ".join(context.args[1:])
-    parts = text.split(" vs ", 1)
-
-    if match_format not in ("bo1", "bo3", "bo5"):
-        await update.message.reply_text(
-            "Выбери формат: BO1, BO3 или BO5."
-        )
-        return
-
-    if len(parts) != 2 or not all(p.strip() for p in parts):
-        await update.message.reply_text(
-            "Формат команды:\n/v bo3 Team A vs Team B"
-        )
-        return
-
-    if chat.id in GAMES:
-        await update.message.reply_text(
-            "В этом чате уже есть активное вето. Используй /cancelveto."
-        )
-        return
-
-    turns = {
-        "bo1": [
-            ("ban", "A"),
-            ("ban", "B"),
-            ("ban", "A"),
-            ("ban", "B"),
-            ("ban", "A"),
-            ("ban", "B"),
-        ],
-        "bo3": [
-            ("ban", "A"),
-            ("ban", "B"),
-            ("pick", "A"),
-            ("pick", "B"),
-            ("ban", "A"),
-            ("ban", "B"),
-        ],
-        "bo5": [
-            ("ban", "A"),
-            ("ban", "B"),
-            ("pick", "A"),
-            ("pick", "B"),
-            ("pick", "A"),
-            ("pick", "B"),
-        ],
-    }
-
-    GAMES[chat.id] = {
-        "format": match_format.upper(),
-        "turns": turns[match_format],
-        "teams": {
-            "A": parts[0].strip(),
-            "B": parts[1].strip(),
-        },
-        "captains": {
-            "A": None,
-            "B": None,
-        },
-        "remaining": MAPS.copy(),
-        "bans": [],
-        "picks": [],
-        "sides": {},
-        "turn_index": 0,
-        "phase": "waiting",
-        "current_team": None,
-        "pending_map": None,
-    }
-
 async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
 
@@ -619,6 +530,78 @@ async def cancel_veto(
         await update.message.reply_text("Активного вето нет.")
 
 
+async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    user_id = update.effective_user.id
+
+    if chat_id not in GAMES:
+        await update.message.reply_text("Нет активного матча.")
+        return
+
+    game = GAMES[chat_id]
+
+    if game["turn_index"] < len(game["turns"]):
+        await update.message.reply_text("Сначала завершите вето.")
+        return
+
+    if len(context.args) != 1 or context.args[0].upper() not in ("A", "B"):
+        await update.message.reply_text("Используй: /r A или /r B")
+        return
+
+    winner = context.args[0].upper()
+
+    if user_id not in (
+        game["captains"]["A"],
+        game["captains"]["B"],
+    ):
+        await update.message.reply_text("Результат может записать только капитан.")
+        return
+
+    if game.get("result_saved"):
+        await update.message.reply_text("Результат уже записан.")
+        return
+
+    loser = "B" if winner == "A" else "A"
+
+    for team in (winner, loser):
+        name = team_name(game, team)
+
+        if name not in STATS:
+            STATS[name] = {
+                "matches": 0,
+                "wins": 0,
+                "losses": 0,
+                "picks": {},
+                "bans": {},
+            }
+
+    STATS[team_name(game, winner)]["matches"] += 1
+    STATS[team_name(game, winner)]["wins"] += 1
+
+    STATS[team_name(game, loser)]["matches"] += 1
+    STATS[team_name(game, loser)]["losses"] += 1
+
+    for pick in game["picks"]:
+        name = team_name(game, pick["team"])
+        map_name = pick["map"]
+        STATS[name]["picks"][map_name] = (
+            STATS[name]["picks"].get(map_name, 0) + 1
+        )
+
+    for ban in game.get("ban_records", []):
+        name = team_name(game, ban["team"])
+        map_name = ban["map"]
+        STATS[name]["bans"][map_name] = (
+            STATS[name]["bans"].get(map_name, 0) + 1
+        )
+
+    save_stats()
+    game["result_saved"] = True
+
+    await update.message.reply_text(
+        f"🏆 Победитель: {team_name(game, winner)}!\n"
+        "Статистика обновлена."
+    )
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Привет! Я бот для veto CS2 BO3.\n\n"
