@@ -775,6 +775,7 @@ async def cancel_veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ХОД ВЕТО
 # =====================================================
 
+
 async def show_turn(chat_id, context):
     game = GAMES.get(chat_id)
 
@@ -792,39 +793,71 @@ async def show_turn(chat_id, context):
             "Результаты карт ниже:"
         )
 
+        # Отправляем каждую выбранную карту отдельно
         for index, pick in enumerate(game["picks"], 1):
-            side_info = game["sides"].get(pick["map"])
+            map_name = pick["map"]
+            side_info = game["sides"].get(map_name)
 
             if side_info:
-                side_text = f"{side_info['team']} выбирает {side_info['side']}"
+                side_text = (
+                    f"{side_info['team']} выбирает {side_info['side']}"
+                )
             else:
                 side_text = "Сторона не указана"
 
             caption = (
-                f"🗺 {index}. {pick['map'].upper()}\n\n"
+                f"🗺 {index}. {map_name.upper()}\n\n"
                 f"🎯 PICK: {pick['team']}\n"
                 f"⚔️ {side_text}"
             )
 
-            await context.bot.send_photo(
-                chat_id=chat_id,
-                photo=MAP_IMAGES[pick["map"]],
-                caption=caption,
-            )
+            try:
+                await context.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=MAP_IMAGES[map_name],
+                    caption=caption,
+                )
+            except Exception:
+                logging.exception(
+                    "Ошибка отправки изображения: %s",
+                    map_name,
+                )
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=caption,
+                )
 
-        decider = game["remaining"][0] if game["remaining"] else "—"
+        # Отправляем Decider
+        decider = (
+            game["remaining"][0]
+            if game["remaining"]
+            else "—"
+        )
 
         if decider in MAP_IMAGES:
-            await context.bot.send_photo(
-                chat_id=chat_id,
-                photo=MAP_IMAGES[decider],
-                caption=(
-                    f"🏆 DECIDER: {decider.upper()}\n\n"
-                    "🔪 Сторона определяется ножевым раундом."
-                ),
-            )
+            try:
+                await context.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=MAP_IMAGES[decider],
+                    caption=(
+                        f"🏆 DECIDER: {decider.upper()}\n\n"
+                        "🔪 Сторона определяется ножевым раундом."
+                    ),
+                )
+            except Exception:
+                logging.exception(
+                    "Ошибка отправки Decider: %s",
+                    decider,
+                )
+                await context.bot.send_message(
+                    chat_id,
+                    f"🏆 DECIDER: {decider}"
+                )
         else:
-            await context.bot.send_message(chat_id, f"🏆 DECIDER: {decider}")
+            await context.bot.send_message(
+                chat_id,
+                f"🏆 DECIDER: {decider}"
+            )
 
         await context.bot.send_message(
             chat_id,
