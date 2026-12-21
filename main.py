@@ -4,7 +4,6 @@ import re
 import json
 import asyncio
 import logging
-from datetime import datetime, timezone
 
 import asyncpg
 
@@ -16,7 +15,10 @@ from telegram.ext import (
     ContextTypes,
 )
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
 
 TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
@@ -26,13 +28,8 @@ PORT = int(os.environ.get("PORT", "10000"))
 DB_POOL = None
 
 MAPS = [
-    "Ancient",
-    "Anubis",
-    "Cache",
-    "Dust II",
-    "Inferno",
-    "Mirage",
-    "Nuke",
+    "Ancient", "Anubis", "Cache", "Dust II",
+    "Inferno", "Mirage", "Nuke"
 ]
 
 MAP_IMAGES = {
@@ -143,8 +140,9 @@ async def get_team_stats(team_id):
     }
 
 
-async def change_stats(team_id, matches=0, wins=0, losses=0,
-                       picks=None, bans=None):
+async def change_stats(
+    team_id, matches=0, wins=0, losses=0, picks=None, bans=None
+):
     picks = picks or {}
     bans = bans or {}
 
@@ -162,8 +160,6 @@ async def change_stats(team_id, matches=0, wins=0, losses=0,
                 wins = public.team_stats.wins + EXCLUDED.wins,
                 losses = public.team_stats.losses + EXCLUDED.losses,
                 matches = public.team_stats.matches + EXCLUDED.matches,
-                picks = public.team_stats.picks || EXCLUDED.picks,
-                bans = public.team_stats.bans || EXCLUDED.bans,
                 updated_at = NOW()
             """,
             team_id,
@@ -174,14 +170,13 @@ async def change_stats(team_id, matches=0, wins=0, losses=0,
             json.dumps(bans),
         )
 
-        # Складываем значения пиков и банов, а не просто заменяем JSON.
         for column, values in (("picks", picks), ("bans", bans)):
             for map_name, count in values.items():
                 await conn.execute(
                     f"""
                     UPDATE public.team_stats
                     SET {column} = jsonb_set(
-                        {column},
+                        COALESCE({column}, '{{}}'::jsonb),
                         ARRAY[$2],
                         to_jsonb(
                             COALESCE(({column}->>$2)::int, 0) + $3
@@ -271,6 +266,25 @@ async def save_match(game, winner):
                     if item["team_id"] == team_id:
                         bans[item["map"]] = bans.get(item["map"], 0) + 1
 
+                old = await conn.fetchrow(
+                    """
+                    SELECT picks, bans
+                    FROM public.team_stats
+                    WHERE team_id = $1
+                    FOR UPDATE
+                    """,
+                    team_id,
+                )
+
+                old_picks = dict(old["picks"] or {}) if old else {}
+                old_bans = dict(old["bans"] or {}) if old else {}
+
+                for map_name, count in picks.items():
+                    old_picks[map_name] = old_picks.get(map_name, 0) + count
+
+                for map_name, count in bans.items():
+                    old_bans[map_name] = old_bans.get(map_name, 0) + count
+
                 await conn.execute(
                     """
                     INSERT INTO public.team_stats
@@ -282,43 +296,15 @@ async def save_match(game, winner):
                         wins = public.team_stats.wins + EXCLUDED.wins,
                         losses = public.team_stats.losses + EXCLUDED.losses,
                         matches = public.team_stats.matches + 1,
-                        picks = (
-                            SELECT COALESCE(jsonb_object_agg(k, v), '{}'::jsonb)
-                            FROM (
-                                SELECT key AS k,
-                                       SUM(value::int)::text::jsonb AS v
-                                FROM (
-                                    SELECT key, value
-                                    FROM jsonb_each(public.team_stats.picks)
-                                    UNION ALL
-                                    SELECT key, value
-                                    FROM jsonb_each(EXCLUDED.picks)
-                                ) merged
-                                GROUP BY key
-                            ) totals
-                        ),
-                        bans = (
-                            SELECT COALESCE(jsonb_object_agg(k, v), '{}'::jsonb)
-                            FROM (
-                                SELECT key AS k,
-                                       SUM(value::int)::text::jsonb AS v
-                                FROM (
-                                    SELECT key, value
-                                    FROM jsonb_each(public.team_stats.bans)
-                                    UNION ALL
-                                    SELECT key, value
-                                    FROM jsonb_each(EXCLUDED.bans)
-                                ) merged
-                                GROUP BY key
-                            ) totals
-                        ),
+                        picks = EXCLUDED.picks,
+                        bans = EXCLUDED.bans,
                         updated_at = NOW()
                     """,
                     team_id,
                     1 if is_winner else 0,
                     0 if is_winner else 1,
-                    json.dumps(picks),
-                    json.dumps(bans),
+                    json.dumps(old_picks),
+                    json.dumps(old_bans),
                     game["chat_id"],
                 )
 
@@ -614,6 +600,7 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Выбери формат матча:",
             reply_markup=keyboard,
         )
+
         PENDING_VETO[chat.id]["manual_teams"] = (
             [team_a, team_b] if team_a and team_b else None
         )
@@ -640,46 +627,74 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def registerteam(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
-        await update.message.reply_text("Использование: /registerteam Название")
-        return
+    try:
+        if not context.args:
+            await update.message.reply_text(
+                "Использование: /registerteam Название"
+            )
+            return
 
-    name = " ".join(context.args).strip()
+        name = " ".join(context.args).strip()
 
-    if len(name) > 40:
-        await update.message.reply_text("Максимальная длина названия — 40 символов.")
-        return
+        if len(name) > 40:
+            await update.message.reply_text(
+                "Максимальная длина названия — 40 символов."
+            )
+            return
 
-    existing = await get_team_by_name(update.effective_chat.id, name)
+        chat = update.effective_chat
 
-    if existing:
-        await update.message.reply_text("Такая команда уже зарегистрирована.")
-        return
+        if chat.type not in ("group", "supergroup"):
+            await update.message.reply_text(
+                "Регистрация доступна только в групповом чате."
+            )
+            return
 
-    team = await ensure_team(
-        update.effective_chat.id,
-        name,
-        update.effective_user.id,
-    )
+        existing = await get_team_by_name(chat.id, name)
 
-    await update.message.reply_text(
-        f"✅ Команда {team['name']} зарегистрирована!"
-    )
+        if existing:
+            await update.message.reply_text(
+                "Такая команда уже зарегистрирована."
+            )
+            return
+
+        team = await ensure_team(
+            chat.id,
+            name,
+            update.effective_user.id,
+        )
+
+        await update.message.reply_text(
+            f"✅ Команда {team['name']} зарегистрирована!"
+        )
+
+    except Exception:
+        logging.exception("Ошибка регистрации команды")
+        await update.message.reply_text(
+            "❌ Ошибка регистрации. Подробности находятся в логах Render."
+        )
 
 
 async def teams(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    all_teams = await get_teams(update.effective_chat.id)
+    try:
+        all_teams = await get_teams(update.effective_chat.id)
 
-    if not all_teams:
-        await update.message.reply_text("Пока нет зарегистрированных команд.")
-        return
+        if not all_teams:
+            await update.message.reply_text(
+                "Пока нет зарегистрированных команд."
+            )
+            return
 
-    lines = ["📋 ЗАРЕГИСТРИРОВАННЫЕ КОМАНДЫ\n"]
+        lines = ["📋 ЗАРЕГИСТРИРОВАННЫЕ КОМАНДЫ\n"]
 
-    for i, team in enumerate(all_teams, 1):
-        lines.append(f"{i}. {team['name']}")
+        for i, team in enumerate(all_teams, 1):
+            lines.append(f"{i}. {team['name']}")
 
-    await update.message.reply_text("\n".join(lines))
+        await update.message.reply_text("\n".join(lines))
+
+    except Exception:
+        logging.exception("Ошибка получения списка команд")
+        await update.message.reply_text("❌ Не удалось получить список команд.")
 
 
 # =====================================================
@@ -887,159 +902,179 @@ async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================================================
 
 async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    stats = await get_global_stats()
+    try:
+        stats = await get_global_stats()
 
-    if not stats:
-        await update.message.reply_text("Статистика пока пустая.")
-        return
+        if not stats:
+            await update.message.reply_text("Статистика пока пустая.")
+            return
 
-    lines = ["📊 ОБЩАЯ СТАТИСТИКА\n"]
+        lines = ["📊 ОБЩАЯ СТАТИСТИКА\n"]
 
-    for data in sorted(
-        stats.values(),
-        key=lambda item: (item["wins"], get_winrate(item)),
-        reverse=True,
-    ):
-        lines.append(
-            f"⚔️ {data['name']}\n"
-            f"Матчи: {data['matches']} | "
-            f"Победы: {data['wins']} | "
-            f"Поражения: {data['losses']} | "
-            f"Винрейт: {get_winrate(data)}%\n"
-        )
+        for data in sorted(
+            stats.values(),
+            key=lambda item: (item["wins"], get_winrate(item)),
+            reverse=True,
+        ):
+            lines.append(
+                f"⚔️ {data['name']}\n"
+                f"Матчи: {data['matches']} | "
+                f"Победы: {data['wins']} | "
+                f"Поражения: {data['losses']} | "
+                f"Винрейт: {get_winrate(data)}%\n"
+            )
 
-    await update.message.reply_text("\n".join(lines))
+        await update.message.reply_text("\n".join(lines))
+
+    except Exception:
+        logging.exception("Ошибка команды stat")
+        await update.message.reply_text("❌ Ошибка получения статистики.")
 
 
 async def top(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    stats = await get_global_stats()
+    try:
+        stats = await get_global_stats()
 
-    if not stats:
-        await update.message.reply_text("Статистика пока пустая.")
-        return
+        if not stats:
+            await update.message.reply_text("Статистика пока пустая.")
+            return
 
-    ranking = sorted(
-        stats.values(),
-        key=lambda item: (
-            item["wins"],
-            get_winrate(item),
-            item["matches"],
-        ),
-        reverse=True,
-    )[:10]
+        ranking = sorted(
+            stats.values(),
+            key=lambda item: (
+                item["wins"],
+                get_winrate(item),
+                item["matches"],
+            ),
+            reverse=True,
+        )[:10]
 
-    lines = ["🏆 ТОП-10 КОМАНД\n"]
+        lines = ["🏆 ТОП-10 КОМАНД\n"]
 
-    for i, data in enumerate(ranking, 1):
-        lines.append(
-            f"{i}. {data['name']} — "
-            f"{data['wins']} побед, "
-            f"{get_winrate(data)}% WR"
-        )
+        for i, data in enumerate(ranking, 1):
+            lines.append(
+                f"{i}. {data['name']} — "
+                f"{data['wins']} побед, "
+                f"{get_winrate(data)}% WR"
+            )
 
-    await update.message.reply_text("\n".join(lines))
+        await update.message.reply_text("\n".join(lines))
+
+    except Exception:
+        logging.exception("Ошибка команды top")
+        await update.message.reply_text("❌ Ошибка получения рейтинга.")
 
 
 async def team(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
-        await update.message.reply_text("Использование: /team Название")
-        return
+    try:
+        if not context.args:
+            await update.message.reply_text("Использование: /team Название")
+            return
 
-    name = " ".join(context.args).strip()
-    normalized = normalize_name(name)
-    stats = await get_global_stats()
-    data = stats.get(normalized)
+        name = " ".join(context.args).strip()
+        normalized = normalize_name(name)
+        stats = await get_global_stats()
+        data = stats.get(normalized)
 
-    if not data:
-        await update.message.reply_text("Команда не найдена.")
-        return
+        if not data:
+            await update.message.reply_text("Команда не найдена.")
+            return
 
-    async with DB_POOL.acquire() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT id
-            FROM public.registered_teams
-            WHERE normalized_name = $1
-            """,
-            normalized,
-        )
-
-    team_ids = [row["id"] for row in rows]
-    recent = await get_global_history(5, team_ids)
-
-    lines = [
-        f"👥 КОМАНДА {data['name']}\n",
-        f"Матчи: {data['matches']}",
-        f"Победы: {data['wins']}",
-        f"Поражения: {data['losses']}",
-        f"Винрейт: {get_winrate(data)}%",
-        "\n🗺 Пики:",
-    ]
-
-    if data["picks"]:
-        for map_name, count in sorted(data["picks"].items()):
-            lines.append(f"{map_name}: {count}")
-    else:
-        lines.append("Пиков пока нет.")
-
-    lines.append("\n🚫 Баны:")
-
-    if data["bans"]:
-        for map_name, count in sorted(data["bans"].items()):
-            lines.append(f"{map_name}: {count}")
-    else:
-        lines.append("Банов пока нет.")
-
-    lines.append("\n📋 Последние матчи:")
-
-    if recent:
-        for match in recent:
-            won = normalize_name(match["winner"]) == normalized
-            status = "🏆" if won else "❌"
-            opponent = (
-                match["team_b"]
-                if normalize_name(match["team_a"]) == normalized
-                else match["team_a"]
+        async with DB_POOL.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id
+                FROM public.registered_teams
+                WHERE normalized_name = $1
+                """,
+                normalized,
             )
-            date = match["played_at"].strftime("%d.%m.%Y %H:%M UTC")
 
-            lines.append(f"{status} vs {opponent} — {date}")
-    else:
-        lines.append("Матчей пока нет.")
+        team_ids = [row["id"] for row in rows]
+        recent = await get_global_history(5, team_ids)
 
-    await update.message.reply_text("\n".join(lines))
+        lines = [
+            f"👥 КОМАНДА {data['name']}\n",
+            f"Матчи: {data['matches']}",
+            f"Победы: {data['wins']}",
+            f"Поражения: {data['losses']}",
+            f"Винрейт: {get_winrate(data)}%",
+            "\n🗺 Пики:",
+        ]
+
+        if data["picks"]:
+            for map_name, count in sorted(data["picks"].items()):
+                lines.append(f"{map_name}: {count}")
+        else:
+            lines.append("Пиков пока нет.")
+
+        lines.append("\n🚫 Баны:")
+
+        if data["bans"]:
+            for map_name, count in sorted(data["bans"].items()):
+                lines.append(f"{map_name}: {count}")
+        else:
+            lines.append("Банов пока нет.")
+
+        lines.append("\n📋 Последние матчи:")
+
+        if recent:
+            for match in recent:
+                won = normalize_name(match["winner"]) == normalized
+                status = "🏆" if won else "❌"
+                opponent = (
+                    match["team_b"]
+                    if normalize_name(match["team_a"]) == normalized
+                    else match["team_a"]
+                )
+                date = match["played_at"].strftime("%d.%m.%Y %H:%M UTC")
+
+                lines.append(f"{status} vs {opponent} — {date}")
+        else:
+            lines.append("Матчей пока нет.")
+
+        await update.message.reply_text("\n".join(lines))
+
+    except Exception:
+        logging.exception("Ошибка команды team")
+        await update.message.reply_text("❌ Ошибка получения команды.")
 
 
 async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    amount = 10
+    try:
+        amount = 10
 
-    if context.args:
-        try:
-            amount = max(1, min(int(context.args[0]), 30))
-        except ValueError:
-            await update.message.reply_text(
-                "Использование: /history или /history 20"
-            )
+        if context.args:
+            try:
+                amount = max(1, min(int(context.args[0]), 30))
+            except ValueError:
+                await update.message.reply_text(
+                    "Использование: /history или /history 20"
+                )
+                return
+
+        matches = await get_global_history(amount)
+
+        if not matches:
+            await update.message.reply_text("История матчей пуста.")
             return
 
-    matches = await get_global_history(amount)
+        lines = [f"📜 ПОСЛЕДНИЕ {amount} МАТЧЕЙ\n"]
 
-    if not matches:
-        await update.message.reply_text("История матчей пуста.")
-        return
+        for match in matches:
+            date = match["played_at"].strftime("%d.%m.%Y %H:%M UTC")
+            lines.append(
+                f"⚔️ {match['team_a']} vs {match['team_b']}\n"
+                f"🏆 Победитель: {match['winner']}\n"
+                f"Формат: {match['veto_format'].upper()}\n"
+                f"📅 {date}\n"
+            )
 
-    lines = [f"📜 ПОСЛЕДНИЕ {amount} МАТЧЕЙ\n"]
+        await update.message.reply_text("\n".join(lines))
 
-    for match in matches:
-        date = match["played_at"].strftime("%d.%m.%Y %H:%M UTC")
-        lines.append(
-            f"⚔️ {match['team_a']} vs {match['team_b']}\n"
-            f"🏆 Победитель: {match['winner']}\n"
-            f"Формат: {match['veto_format'].upper()}\n"
-            f"📅 {date}\n"
-        )
-
-    await update.message.reply_text("\n".join(lines))
+    except Exception:
+        logging.exception("Ошибка команды history")
+        await update.message.reply_text("❌ Ошибка получения истории.")
 
 
 # =====================================================
@@ -1349,7 +1384,10 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         map_name = data.split(":", 1)[1]
 
         if map_name not in game["remaining"]:
-            await query.answer("Эта карта уже выбрана или забанена.", show_alert=True)
+            await query.answer(
+                "Эта карта уже выбрана или забанена.",
+                show_alert=True,
+            )
             return
 
         await query.answer()
@@ -1385,7 +1423,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("T", callback_data="side:T"),
         ]])
 
-        await query.edit_message_text(f"🗺 {current_team} выбрала {map_name}.")
+        await query.edit_message_text(
+            f"🗺 {current_team} выбрала {map_name}."
+        )
 
         await context.bot.send_message(
             chat_id,
@@ -1460,7 +1500,10 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await perform_reset(chat_id)
         except Exception:
             logging.exception("Ошибка сброса статистики")
-            await query.answer("Не удалось выполнить сброс.", show_alert=True)
+            await query.answer(
+                "Не удалось выполнить сброс.",
+                show_alert=True,
+            )
             return
 
         PENDING_RESET.pop(chat_id, None)
@@ -1485,6 +1528,24 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # =====================================================
+# ОБРАБОТЧИК ОШИБОК
+# =====================================================
+
+async def error_handler(update, context):
+    error = context.error
+
+    logging.error(
+        "Ошибка обработки Telegram update: %s",
+        error,
+        exc_info=(
+            type(error),
+            error,
+            error.__traceback__,
+        ) if error else None,
+    )
+
+
+# =====================================================
 # ЗАПУСК
 # =====================================================
 
@@ -1499,6 +1560,8 @@ async def run():
     )
 
     app = Application.builder().token(TOKEN).build()
+
+    app.add_error_handler(error_handler)
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
