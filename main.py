@@ -57,6 +57,49 @@ def opposite(team):
     return "B" if team == "A" else "A"
 
 
+def create_game(team_a, team_b, match_format):
+    turns = {
+        "bo1": [
+            ("ban", "A"),
+            ("ban", "B"),
+            ("ban", "A"),
+            ("ban", "B"),
+            ("ban", "A"),
+            ("ban", "B"),
+        ],
+        "bo3": [
+            ("ban", "A"),
+            ("ban", "B"),
+            ("pick", "A"),
+            ("pick", "B"),
+            ("ban", "A"),
+            ("ban", "B"),
+        ],
+        "bo5": [
+            ("ban", "A"),
+            ("ban", "B"),
+            ("pick", "A"),
+            ("pick", "B"),
+            ("pick", "A"),
+            ("pick", "B"),
+        ],
+    }
+
+    return {
+        "format": match_format.upper(),
+        "turns": turns[match_format],
+        "teams": {"A": team_a, "B": team_b},
+        "captains": {"A": None, "B": None},
+        "remaining": MAPS.copy(),
+        "bans": [],
+        "picks": [],
+        "sides": {},
+        "turn_index": 0,
+        "phase": "waiting",
+        "current_team": None,
+        "pending_map": None,
+    }
+    
 async def show_turn(chat_id, context, game):
     if game["captains"]["A"] is None or game["captains"]["B"] is None:
         await context.bot.send_message(
@@ -231,13 +274,83 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "pending_map": None,
     }
 
+async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+
+    if chat.type not in ("group", "supergroup"):
+        await update.message.reply_text(
+            "Создавай вето в групповом чате."
+        )
+        return
+
+    if chat.id in GAMES:
+        await update.message.reply_text(
+            "В этом чате уже есть активное вето. Используй /cancelveto."
+        )
+        return
+
+    args = context.args
+
+    if not args:
+        await update.message.reply_text(
+            "Пример: /v GOAT vs TEAM 2"
+        )
+        return
+
+    formats = ("bo1", "bo3", "bo5")
+    match_format = None
+
+    if args[0].lower() in formats:
+        match_format = args[0].lower()
+        text = " ".join(args[1:])
+    else:
+        text = " ".join(args)
+
+    parts = text.split(" vs ", 1)
+
+    if len(parts) != 2 or not all(p.strip() for p in parts):
+        await update.message.reply_text(
+            "Формат:\n"
+            "/v GOAT vs TEAM 2\n"
+            "/v bo3 GOAT vs TEAM 2"
+        )
+        return
+
+    team_a = parts[0].strip()
+    team_b = parts[1].strip()
+
+    if match_format:
+        GAMES[chat.id] = create_game(
+            team_a, team_b, match_format
+        )
+
+        await update.message.reply_text(
+            f"⚔️ ВЕТО {match_format.upper()}\n\n"
+            f"Команда A: {team_a}\n"
+            f"Команда B: {team_b}\n\n"
+            "Теперь капитаны должны зарегистрироваться:\n"
+            "/captain A\n"
+            "/captain B"
+        )
+        return
+
+    context.chat_data["pending_veto"] = {
+        "A": team_a,
+        "B": team_b,
+        "creator": update.effective_user.id,
+    }
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("BO1", callback_data="format:bo1"),
+            InlineKeyboardButton("BO3", callback_data="format:bo3"),
+            InlineKeyboardButton("BO5", callback_data="format:bo5"),
+        ]
+    ])
+
     await update.message.reply_text(
-        f"⚔️ ВЕТО {match_format.upper()}\n\n"
-        f"Команда A: {parts[0].strip()}\n"
-        f"Команда B: {parts[1].strip()}\n\n"
-        "Теперь капитаны должны зарегистрироваться:\n"
-        "/captain A — капитан первой команды\n"
-        "/captain B — капитан второй команды"
+        f"⚔️ {team_a} VS {team_b}\n\nВыбери формат матча:",
+        reply_markup=keyboard,
     )
 
 
