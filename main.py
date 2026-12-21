@@ -207,43 +207,35 @@ if game["turn_index"] >= len(TURNS):
 
     card = make_veto_card(game, decider)
 
-    await context.bot.send_photo(
-        chat_id=chat_id,
-        photo=card,
-        caption=(
-            f"🏆 FINAL VETO\n"
-            f"{team_name(game, 'A')} VS "
-            f"{team_name(game, 'B')}"
-        )
+  await context.bot.send_photo(
+    chat_id=chat_id,
+    photo=card,
+    caption=(
+        f"🏆 FINAL VETO\n"
+        f"{team_name(game, 'A')} VS "
+        f"{team_name(game, 'B')}"
+    )
+)
+
+for team in ("A", "B"):
+    map_name = game["picks"][team]
+    side_info = game["sides"][map_name]
+
+    side_team = side_info["team"]
+    side = side_info["side"]
+    other_team = opposite(side_team)
+    other_side = "T" if side == "CT" else "CT"
+
+    caption = (
+        f"🗺 {map_name.upper()}\n\n"
+        f"{team_name(game, team)} — PICK\n"
+        f"{team_name(game, side_team)} — {side}\n"
     )
 
-    return
-
-
-        for team in ("A", "B"):
-            map_name = game["picks"][team]
-            side_info = game["sides"][map_name]
-
-            side_team = side_info["team"]
-            side = side_info["side"]
-            other_team = opposite(side_team)
-            other_side = "T" if side == "CT" else "CT"
-
-            caption = (
-                f"🗺 {map_name.upper()}\n\n"
-                f"{team_name(game, team)} — PICK\n"
-                f"{team_name(game, side_team)} — {side}\n"
-            )
-
-            await context.bot.send_photo(
-                chat_id=chat_id,
-                photo=MAP_IMAGES[map_name],
-                caption=caption
-            )
-
-        await context.bot.send_photo(
-            chat_id=chat_id,
-            photo=MAP_IMAGES[decider],
+    await context.bot.send_photo(
+        chat_id=chat_id,
+        photo=MAP_IMAGES[map_name],
+        # ... остальной код
             caption = (
     f"🏆 DECIDER: {decider.upper()}\n\n"
     f"🔪 KNIFE ROUND"
