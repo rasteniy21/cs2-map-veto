@@ -83,13 +83,27 @@ async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Винрейт: {winrate:.1f}%\n"
         )
 
+        if data["picks"]:
+            lines.append("🗺 Частые пики:")
+            for map_name, count in sorted(
+                data["picks"].items(),
+                key=lambda item: item[1],
+                reverse=True,
+            ):
+                lines.append(f"  {map_name}: {count}")
+
+        if data["bans"]:
+            lines.append("🚫 Частые баны:")
+            for map_name, count in sorted(
+                data["bans"].items(),
+                key=lambda item: item[1],
+                reverse=True,
+            ):
+                lines.append(f"  {map_name}: {count}")
+
+        lines.append("")
+
     await update.message.reply_text("\n".join(lines))
-def save_stats():
-    with open(STATS_FILE, "w", encoding="utf-8") as file:
-        json.dump(STATS, file, ensure_ascii=False, indent=4)
-
-
-STATS = load_stats()
 
 
 def team_name(game, team):
@@ -135,6 +149,7 @@ def create_game(team_a, team_b, match_format):
         "captains": {"A": None, "B": None},
         "remaining": MAPS.copy(),
         "bans": [],
+        "ban_records": [],
         "picks": [],
         "sides": {},
         "turn_index": 0,
@@ -555,8 +570,12 @@ async def button_handler(
     game["remaining"].remove(map_name)
 
     if action == "ban":
-        game["bans"].append(map_name)
-        game["turn_index"] += 1
+    game["bans"].append(map_name)
+    game["ban_records"].append({
+        "team": team,
+        "map": map_name,
+    })
+    game["turn_index"] += 1
 
         await query.edit_message_text(
             f"🚫 {team_name(game, team)} забанила {map_name}."
@@ -679,9 +698,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             STATS[name]["picks"].get(map_name, 0) + 1
         )
 
-    for ban in game["bans"]:
-        # Баны пока учитываем отдельно в следующем обновлении.
-        pass
+    for ban in game["ban_records"]:
+    name = team_name(game, ban["team"])
+    map_name = ban["map"]
+
+    STATS[name]["bans"][map_name] = (
+        STATS[name]["bans"].get(map_name, 0) + 1
+    )
 
     save_stats()
     game["result_saved"] = True
