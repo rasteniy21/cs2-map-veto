@@ -3,6 +3,7 @@ import os
 import json
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -41,26 +42,43 @@ MAP_IMAGES = {
 GAMES = {}
 
 STATS_FILE = "stats.json"
+HISTORY_FILE = "history.json"
 
+# -------------------------
+# ЗАГРУЗКА И СОХРАНЕНИЕ
+# -------------------------
 
-def load_stats():
-    if os.path.exists(STATS_FILE):
+def load_json(filename, default):
+    if os.path.exists(filename):
         try:
-            with open(STATS_FILE, "r", encoding="utf-8") as file:
+            with open(filename, "r", encoding="utf-8") as file:
                 return json.load(file)
         except (json.JSONDecodeError, OSError):
-            return {}
+            logging.exception("Не удалось загрузить %s", filename)
 
-    return {}
+    return default
 
 
-STATS = load_stats()
+def save_json(filename, data):
+    with open(filename, "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=4)
+
+
+STATS = load_json(STATS_FILE, {})
+HISTORY = load_json(HISTORY_FILE, [])
 
 
 def save_stats():
-    with open(STATS_FILE, "w", encoding="utf-8") as file:
-        json.dump(STATS, file, ensure_ascii=False, indent=4)
+    save_json(STATS_FILE, STATS)
 
+
+def save_history():
+    save_json(HISTORY_FILE, HISTORY)
+
+
+# -------------------------
+# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# -------------------------
 
 def team_name(game, team):
     return game["teams"][team]
@@ -68,6 +86,15 @@ def team_name(game, team):
 
 def opposite(team):
     return "B" if team == "A" else "A"
+
+
+def get_winrate(data):
+    matches = data.get("matches", 0)
+
+    if matches == 0:
+        return 0
+
+    return data.get("wins", 0) / matches * 100
 
 
 def create_game(team_a, team_b, match_format):
@@ -101,8 +128,14 @@ def create_game(team_a, team_b, match_format):
     return {
         "format": match_format.upper(),
         "turns": turns[match_format],
-        "teams": {"A": team_a, "B": team_b},
-        "captains": {"A": None, "B": None},
+        "teams": {
+            "A": team_a,
+            "B": team_b,
+        },
+        "captains": {
+            "A": None,
+            "B": None,
+        },
         "remaining": MAPS.copy(),
         "bans": [],
         "ban_records": [],
@@ -115,6 +148,57 @@ def create_game(team_a, team_b, match_format):
     }
 
 
+# -------------------------
+# HELP И START
+# -------------------------
+
+async def help_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    await update.message.reply_text(
+        "🎮 CS2 MAP VETO BOT — HELP\n\n"
+
+        "⚔️ СОЗДАНИЕ ВЕТО\n"
+        "/v GOAT vs TEAM 2 — создать вето\n"
+        "/v bo1 GOAT vs TEAM 2 — создать BO1\n"
+        "/v bo3 GOAT vs TEAM 2 — создать BO3\n"
+        "/v bo5 GOAT vs TEAM 2 — создать BO5\n"
+        "/veto — альтернативная команда для /v\n\n"
+
+        "👥 КАПИТАНЫ\n"
+        "/captain A — капитан команды A\n"
+        "/captain B — капитан команды B\n"
+        "/c A или /c B — короткая команда\n\n"
+
+        "🏆 РЕЗУЛЬТАТЫ\n"
+        "/r A — победила команда A\n"
+        "/r B — победила команда B\n"
+        "/result A или /result B — альтернативная команда\n\n"
+
+        "📊 СТАТИСТИКА\n"
+        "/stat — общая статистика\n"
+        "/top — топ-10 команд\n"
+        "/team GOAT — профиль команды\n"
+        "/history — последние 10 матчей\n"
+        "/history 20 — последние 20 матчей\n\n"
+
+        "⚙️ УПРАВЛЕНИЕ\n"
+        "/cancelveto — отменить активное вето\n"
+        "/resetstat — сбросить статистику и историю (для админов)\n"
+        "/help — список всех команд\n"
+        "/start — приветствие"
+    )
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await help_command(update, context)
+
+
+# -------------------------
+# ОБЩАЯ СТАТИСТИКА
+# -------------------------
+
 async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not STATS:
         await update.message.reply_text(
@@ -124,11 +208,15 @@ async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     lines = ["📊 СТАТИСТИКА КОМАНД\n"]
 
-    for name, data in STATS.items():
+    for name, data in sorted(
+        STATS.items(),
+        key=lambda item: item[1].get("wins", 0),
+        reverse=True,
+    ):
         matches = data.get("matches", 0)
         wins = data.get("wins", 0)
         losses = data.get("losses", 0)
-        winrate = wins / matches * 100 if matches else 0
+        winrate = get_winrate(data)
 
         lines.append(
             f"🏆 {name}\n"
@@ -138,34 +226,188 @@ async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Винрейт: {winrate:.1f}%\n"
         )
 
-        picks = data.get("picks", {})
+    await update.message.reply_text("\n".join(lines))
 
-        if picks:
-            lines.append("🗺 Частые пики:")
 
-            for map_name, count in sorted(
-                picks.items(),
-                key=lambda item: item[1],
-                reverse=True,
-            ):
-                lines.append(f"  {map_name}: {count}")
+# -------------------------
+# ТОП КОМАНД
+# -------------------------
 
-        bans = data.get("bans", {})
+async def top(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not STATS:
+        await update.message.reply_text(
+            "🏆 Пока нет команд в рейтинге."
+        )
+        return
 
-        if bans:
-            lines.append("🚫 Частые баны:")
+    teams = sorted(
+        STATS.items(),
+        key=lambda item: (
+            item[1].get("wins", 0),
+            get_winrate(item[1]),
+            item[1].get("matches", 0),
+        ),
+        reverse=True,
+    )
 
-            for map_name, count in sorted(
-                bans.items(),
-                key=lambda item: item[1],
-                reverse=True,
-            ):
-                lines.append(f"  {map_name}: {count}")
+    lines = ["🏆 РЕЙТИНГ КОМАНД\n"]
 
-        lines.append("")
+    for index, (name, data) in enumerate(teams[:10], start=1):
+        wins = data.get("wins", 0)
+        matches = data.get("matches", 0)
+        winrate = get_winrate(data)
+
+        lines.append(
+            f"{index}. {name}\n"
+            f"   Побед: {wins} | Матчей: {matches}\n"
+            f"   Винрейт: {winrate:.1f}%\n"
+        )
 
     await update.message.reply_text("\n".join(lines))
 
+
+# -------------------------
+# ПРОФИЛЬ КОМАНДЫ
+# -------------------------
+
+async def team(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text(
+            "Используй: /team GOAT"
+        )
+        return
+
+    requested_name = " ".join(context.args).strip()
+
+    actual_name = next(
+        (
+            name for name in STATS
+            if name.lower() == requested_name.lower()
+        ),
+        None,
+    )
+
+    if actual_name is None:
+        await update.message.reply_text(
+            f"Команда {requested_name} пока не найдена."
+        )
+        return
+
+    data = STATS[actual_name]
+
+    matches = data.get("matches", 0)
+    wins = data.get("wins", 0)
+    losses = data.get("losses", 0)
+    winrate = get_winrate(data)
+
+    lines = [
+        f"🏆 ПРОФИЛЬ {actual_name.upper()}",
+        "",
+        f"Матчей: {matches}",
+        f"Побед: {wins}",
+        f"Поражений: {losses}",
+        f"Винрейт: {winrate:.1f}%",
+        "",
+        "🗺 ПИКИ КАРТ:",
+    ]
+
+    picks = data.get("picks", {})
+    bans = data.get("bans", {})
+
+    if picks:
+        for map_name, count in sorted(
+            picks.items(),
+            key=lambda item: item[1],
+            reverse=True,
+        ):
+            lines.append(f"• {map_name}: {count}")
+    else:
+        lines.append("Пиков пока нет.")
+
+    lines.append("")
+    lines.append("🚫 БАНЫ КАРТ:")
+
+    if bans:
+        for map_name, count in sorted(
+            bans.items(),
+            key=lambda item: item[1],
+            reverse=True,
+        ):
+            lines.append(f"• {map_name}: {count}")
+    else:
+        lines.append("Банов пока нет.")
+
+    recent = [
+        match for match in reversed(HISTORY)
+        if (
+            match.get("team_a", "").lower() == actual_name.lower()
+            or match.get("team_b", "").lower() == actual_name.lower()
+        )
+    ][:5]
+
+    lines.append("")
+    lines.append("📜 ПОСЛЕДНИЕ МАТЧИ:")
+
+    if recent:
+        for match in recent:
+            opponent = (
+                match["team_b"]
+                if match["team_a"].lower() == actual_name.lower()
+                else match["team_a"]
+            )
+
+            won = match["winner"].lower() == actual_name.lower()
+            result_text = "ПОБЕДА" if won else "ПОРАЖЕНИЕ"
+
+            lines.append(
+                f"• {result_text} против {opponent} ({match['format']})"
+            )
+    else:
+        lines.append("Матчей пока нет.")
+
+    await update.message.reply_text("\n".join(lines))
+
+
+# -------------------------
+# ИСТОРИЯ МАТЧЕЙ
+# -------------------------
+
+async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not HISTORY:
+        await update.message.reply_text(
+            "📜 История матчей пока пустая."
+        )
+        return
+
+    limit = 10
+
+    if context.args:
+        try:
+            limit = max(1, min(int(context.args[0]), 20))
+        except ValueError:
+            await update.message.reply_text(
+                "Используй: /history или /history 20"
+            )
+            return
+
+    matches = list(reversed(HISTORY[-limit:]))
+
+    lines = ["📜 ПОСЛЕДНИЕ МАТЧИ\n"]
+
+    for index, match in enumerate(matches, start=1):
+        lines.append(
+            f"{index}. {match['team_a']} VS {match['team_b']}\n"
+            f"   Формат: {match['format']}\n"
+            f"   Победитель: {match['winner']}\n"
+            f"   Дата: {match['date']}\n"
+        )
+
+    await update.message.reply_text("\n".join(lines))
+
+
+# -------------------------
+# СБРОС СТАТИСТИКИ
+# -------------------------
 
 async def resetstat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
@@ -199,10 +441,14 @@ async def resetstat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ])
 
     await update.message.reply_text(
-        "⚠️ Ты уверен, что хочешь полностью сбросить статистику всех команд?",
+        "⚠️ Ты уверен, что хочешь сбросить статистику и историю матчей?",
         reply_markup=keyboard,
     )
 
+
+# -------------------------
+# ХОДЫ ВЕТО
+# -------------------------
 
 async def show_turn(chat_id, context, game):
     if (
@@ -228,7 +474,7 @@ async def show_turn(chat_id, context, game):
 
         for pick in game["picks"]:
             map_name = pick["map"]
-            team = pick["team"]
+            team_letter = pick["team"]
             side_info = game["sides"][map_name]
 
             side_team = side_info["team"]
@@ -236,7 +482,7 @@ async def show_turn(chat_id, context, game):
 
             caption = (
                 f"🗺 {map_name.upper()}\n\n"
-                f"{team_name(game, team)} — PICK\n"
+                f"{team_name(game, team_letter)} — PICK\n"
                 f"{team_name(game, side_team)} — {side}"
             )
 
@@ -260,24 +506,25 @@ async def show_turn(chat_id, context, game):
 
         return
 
-    action, team = turns[game["turn_index"]]
+    action, team_letter = turns[game["turn_index"]]
+
     game["phase"] = action
-    game["current_team"] = team
+    game["current_team"] = team_letter
 
     buttons = []
 
-    for i, map_name in enumerate(MAPS):
+    for index, map_name in enumerate(MAPS):
         if map_name in game["remaining"]:
             buttons.append(
                 InlineKeyboardButton(
                     map_name,
-                    callback_data=f"{action}:{i}",
+                    callback_data=f"{action}:{index}",
                 )
             )
 
     keyboard = [
-        buttons[i:i + 2]
-        for i in range(0, len(buttons), 2)
+        buttons[index:index + 2]
+        for index in range(0, len(buttons), 2)
     ]
 
     action_name = (
@@ -288,10 +535,14 @@ async def show_turn(chat_id, context, game):
 
     await context.bot.send_message(
         chat_id,
-        f"🎮 {team_name(game, team)} — {action_name}",
+        f"🎮 {team_name(game, team_letter)} — {action_name}",
         reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
+
+# -------------------------
+# СОЗДАНИЕ ВЕТО
+# -------------------------
 
 async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
@@ -327,7 +578,7 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     parts = text.split(" vs ", 1)
 
-    if len(parts) != 2 or not all(p.strip() for p in parts):
+    if len(parts) != 2 or not all(part.strip() for part in parts):
         await update.message.reply_text(
             "Формат:\n"
             "/v GOAT vs TEAM 2\n"
@@ -338,9 +589,17 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     team_a = parts[0].strip()
     team_b = parts[1].strip()
 
+    if team_a.lower() == team_b.lower():
+        await update.message.reply_text(
+            "Названия команд должны отличаться."
+        )
+        return
+
     if match_format:
         GAMES[chat.id] = create_game(
-            team_a, team_b, match_format
+            team_a,
+            team_b,
+            match_format,
         )
 
         await update.message.reply_text(
@@ -373,6 +632,10 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+# -------------------------
+# РЕГИСТРАЦИЯ КАПИТАНОВ
+# -------------------------
+
 async def captain(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     user_id = update.effective_user.id
@@ -392,10 +655,10 @@ async def captain(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    team = context.args[0].upper()
+    team_letter = context.args[0].upper()
     game = GAMES[chat_id]
 
-    if game["captains"][team] is not None:
+    if game["captains"][team_letter] is not None:
         await update.message.reply_text(
             "Капитан этой команды уже зарегистрирован."
         )
@@ -407,16 +670,20 @@ async def captain(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    game["captains"][team] = user_id
+    game["captains"][team_letter] = user_id
 
     await update.message.reply_text(
         f"✅ Ты зарегистрирован капитаном команды "
-        f"{team_name(game, team)}."
+        f"{team_name(game, team_letter)}."
     )
 
     if all(game["captains"].values()):
         await show_turn(chat_id, context, game)
 
+
+# -------------------------
+# ОБРАБОТКА КНОПОК
+# -------------------------
 
 async def button_handler(
     update: Update,
@@ -428,10 +695,11 @@ async def button_handler(
     chat_id = query.message.chat_id
     user_id = query.from_user.id
 
+    # Сброс статистики и истории
     if query.data.startswith("resetstat:"):
         if query.data == "resetstat:no":
             await query.edit_message_text(
-                "Сброс статистики отменён."
+                "Сброс отменён."
             )
             return
 
@@ -442,18 +710,22 @@ async def button_handler(
 
         if member.status not in ("administrator", "creator"):
             await query.edit_message_text(
-                "⛔ Только администратор может сбросить статистику."
+                "⛔ Только администратор может выполнить сброс."
             )
             return
 
         STATS.clear()
+        HISTORY.clear()
+
         save_stats()
+        save_history()
 
         await query.edit_message_text(
-            "🗑 Статистика всех команд сброшена!"
+            "🗑 Статистика и история матчей сброшены!"
         )
         return
 
+    # Выбор формата
     if query.data.startswith("format:"):
         pending = context.chat_data.get("pending_veto")
 
@@ -507,10 +779,11 @@ async def button_handler(
 
     game = GAMES[chat_id]
 
+    # Выбор стороны
     if game["phase"] == "side":
-        team = game["side_team"]
+        team_letter = game["side_team"]
 
-        if user_id != game["captains"][team]:
+        if user_id != game["captains"][team_letter]:
             await query.edit_message_text(
                 "Сейчас ход другого капитана."
             )
@@ -524,7 +797,7 @@ async def button_handler(
         map_name = game["pending_map"]
 
         game["sides"][map_name] = {
-            "team": team,
+            "team": team_letter,
             "side": side,
         }
 
@@ -532,7 +805,7 @@ async def button_handler(
         game["phase"] = "waiting"
 
         await query.edit_message_text(
-            f"✅ {team_name(game, team)} начинает за {side} "
+            f"✅ {team_name(game, team_letter)} начинает за {side} "
             f"на карте {map_name}."
         )
 
@@ -546,9 +819,9 @@ async def button_handler(
         return
 
     turns = game["turns"]
-    action, team = turns[game["turn_index"]]
+    action, team_letter = turns[game["turn_index"]]
 
-    if user_id != game["captains"][team]:
+    if user_id != game["captains"][team_letter]:
         await query.edit_message_text(
             "Сейчас ход капитана другой команды."
         )
@@ -568,29 +841,32 @@ async def button_handler(
 
     game["remaining"].remove(map_name)
 
+    # BAN
     if action == "ban":
         game["bans"].append(map_name)
+
         game["ban_records"].append({
-            "team": team,
+            "team": team_letter,
             "map": map_name,
         })
 
         game["turn_index"] += 1
 
         await query.edit_message_text(
-            f"🚫 {team_name(game, team)} забанила {map_name}."
+            f"🚫 {team_name(game, team_letter)} забанила {map_name}."
         )
 
         await show_turn(chat_id, context, game)
         return
 
+    # PICK
     game["picks"].append({
-        "team": team,
+        "team": team_letter,
         "map": map_name,
     })
 
     game["pending_map"] = map_name
-    game["side_team"] = opposite(team)
+    game["side_team"] = opposite(team_letter)
     game["phase"] = "side"
 
     keyboard = InlineKeyboardMarkup([
@@ -601,11 +877,15 @@ async def button_handler(
     ])
 
     await query.edit_message_text(
-        f"🗺 {team_name(game, team)} выбрала {map_name}!\n\n"
-        f"Теперь {team_name(game, opposite(team))} выбирает сторону:",
+        f"🗺 {team_name(game, team_letter)} выбрала {map_name}!\n\n"
+        f"Теперь {team_name(game, opposite(team_letter))} выбирает сторону:",
         reply_markup=keyboard,
     )
 
+
+# -------------------------
+# ОТМЕНА ВЕТО
+# -------------------------
 
 async def cancel_veto(
     update: Update,
@@ -615,10 +895,19 @@ async def cancel_veto(
 
     if chat_id in GAMES:
         del GAMES[chat_id]
-        await update.message.reply_text("Вето отменено.")
-    else:
-        await update.message.reply_text("Активного вето нет.")
 
+        await update.message.reply_text(
+            "Вето отменено."
+        )
+    else:
+        await update.message.reply_text(
+            "Активного вето нет."
+        )
+
+
+# -------------------------
+# ЗАПИСЬ РЕЗУЛЬТАТА
+# -------------------------
 
 async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
@@ -663,8 +952,9 @@ async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     loser = opposite(winner)
 
-    for team in (winner, loser):
-        name = team_name(game, team)
+    # Подготовка статистики команд
+    for team_letter in ("A", "B"):
+        name = team_name(game, team_letter)
 
         data = STATS.setdefault(name, {
             "matches": 0,
@@ -680,12 +970,16 @@ async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
         data.setdefault("picks", {})
         data.setdefault("bans", {})
 
-    STATS[team_name(game, winner)]["matches"] += 1
-    STATS[team_name(game, winner)]["wins"] += 1
+    winner_name = team_name(game, winner)
+    loser_name = team_name(game, loser)
 
-    STATS[team_name(game, loser)]["matches"] += 1
-    STATS[team_name(game, loser)]["losses"] += 1
+    STATS[winner_name]["matches"] += 1
+    STATS[winner_name]["wins"] += 1
 
+    STATS[loser_name]["matches"] += 1
+    STATS[loser_name]["losses"] += 1
+
+    # Сохраняем пики
     for pick in game["picks"]:
         name = team_name(game, pick["team"])
         map_name = pick["map"]
@@ -694,6 +988,7 @@ async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
             STATS[name]["picks"].get(map_name, 0) + 1
         )
 
+    # Сохраняем баны
     for ban in game.get("ban_records", []):
         name = team_name(game, ban["team"])
         map_name = ban["map"]
@@ -702,45 +997,60 @@ async def result(update: Update, context: ContextTypes.DEFAULT_TYPE):
             STATS[name]["bans"].get(map_name, 0) + 1
         )
 
+    # Записываем матч в историю
+    match_record = {
+        "date": datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M UTC"),
+        "format": game["format"],
+        "team_a": team_name(game, "A"),
+        "team_b": team_name(game, "B"),
+        "winner": winner_name,
+        "loser": loser_name,
+        "picks": game["picks"],
+        "bans": game["ban_records"],
+    }
+
+    HISTORY.append(match_record)
+
     save_stats()
+    save_history()
+
     game["result_saved"] = True
 
     await update.message.reply_text(
-        f"🏆 Победитель: {team_name(game, winner)}!\n"
-        "Статистика обновлена."
+        f"🏆 ПОБЕДИТЕЛЬ: {winner_name}!\n\n"
+        f"📊 Статистика обновлена.\n"
+        f"📜 Матч добавлен в историю."
     )
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "Привет! Я бот для veto CS2.\n\n"
-        "Создать матч:\n"
-        "/v GOAT vs TEAM 2\n"
-        "/v bo3 GOAT vs TEAM 2\n\n"
-        "Капитаны:\n"
-        "/captain A\n"
-        "/captain B\n\n"
-        "Результат:\n"
-        "/r A или /r B\n\n"
-        "Статистика: /stat\n"
-        "Сброс статистики: /resetstat\n"
-        "Отменить вето: /cancelveto"
-    )
-
+# -------------------------
+# ЗАПУСК БОТА
+# -------------------------
 
 async def main():
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_command))
+
     app.add_handler(CommandHandler("v", veto))
     app.add_handler(CommandHandler("veto", veto))
+
     app.add_handler(CommandHandler("captain", captain))
     app.add_handler(CommandHandler("c", captain))
+
     app.add_handler(CommandHandler("cancelveto", cancel_veto))
+
     app.add_handler(CommandHandler("result", result))
     app.add_handler(CommandHandler("r", result))
+
     app.add_handler(CommandHandler("stat", stat))
+    app.add_handler(CommandHandler("top", top))
+    app.add_handler(CommandHandler("team", team))
+    app.add_handler(CommandHandler("history", history))
+
     app.add_handler(CommandHandler("resetstat", resetstat))
+
     app.add_handler(CallbackQueryHandler(button_handler))
 
     await app.initialize()
