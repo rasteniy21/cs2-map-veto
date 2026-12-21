@@ -568,20 +568,21 @@ async def button_handler(
         return
 
     game["remaining"].remove(map_name)
-        if action == "ban":
-            game["bans"].append(map_name)
-            game["ban_records"].append({
-                "team": team,
-                "map": map_name,
-            })
-            game["turn_index"] += 1
 
-            await query.edit_message_text(
-                f"🚫 {team_name(game, team)} забанила {map_name}."
-            )
+    if action == "ban":
+        game["bans"].append(map_name)
+        game["ban_records"].append({
+            "team": team,
+            "map": map_name,
+        })
+        game["turn_index"] += 1
 
-            await show_turn(chat_id, context, game)
-            return
+        await query.edit_message_text(
+            f"🚫 {team_name(game, team)} забанила {map_name}."
+        )
+
+        await show_turn(chat_id, context, game)
+        return
 
     game["picks"].append({
         "team": team,
