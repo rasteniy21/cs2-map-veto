@@ -2,7 +2,8 @@ import os
 import asyncio
 import random
 import logging
-
+from PIL import Image, ImageDraw, ImageFont
+from io import BytesIO
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application,
@@ -57,6 +58,141 @@ def opposite(team):
     return "B" if team == "A" else "A"
 
 
+def make_veto_card(game, decider):
+    W, H = 1200, 675
+
+    img = Image.new("RGB", (W, H), "#101116")
+    draw = ImageDraw.Draw(img)
+
+    try:
+        font_bold = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 30
+        )
+        font_title = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 48
+        )
+        font_small = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20
+        )
+    except OSError:
+        font_bold = ImageFont.load_default()
+        font_title = ImageFont.load_default()
+        font_small = ImageFont.load_default()
+
+    orange = "#FF641C"
+    white = "#FFFFFF"
+    muted = "#B7B7C0"
+
+    # Верхняя часть
+    draw.rectangle((0, 0, W, 12), fill=orange)
+    draw.text((50, 35), "CS2 MAP VETO", font=font_bold, fill=orange)
+
+    matchup = (
+        f"{team_name(game, 'A')}  VS  "
+        f"{team_name(game, 'B')}"
+    )
+    draw.text((50, 95), matchup, font=font_title, fill=white)
+
+    draw.line((50, 175, 1150, 175), fill=orange, width=3)
+
+    # Три карточки
+    maps = [
+        game["picks"]["A"],
+        game["picks"]["B"],
+        decider
+    ]
+
+    positions = [45, 425, 805]
+
+    for index, (map_name, x) in enumerate(zip(maps, positions)):
+        y = 215
+        card_w = 350
+        card_h = 355
+
+        draw.rounded_rectangle(
+            (x, y, x + card_w, y + card_h),
+            radius=18,
+            fill="#20212A",
+            outline=orange,
+            width=3
+        )
+
+        # Изображение карты
+        try:
+            url = MAP_IMAGES[map_name]
+            with urllib.request.urlopen(url, timeout=6) as response:
+                map_image = Image.open(
+                    BytesIO(response.read())
+                ).convert("RGB")
+
+            map_image = ImageOps.fit(
+                map_image,
+                (310, 185)
+            )
+
+            img.paste(map_image, (x + 20, y + 20))
+
+        except Exception:
+            draw.rectangle(
+                (x + 20, y + 20, x + 330, y + 205),
+                fill="#343541"
+            )
+
+        if index < 2:
+            team = "A" if index == 0 else "B"
+            side_info = game["sides"][map_name]
+
+            side_team = side_info["team"]
+            side = side_info["side"]
+            other_team = opposite(side_team)
+            other_side = "T" if side == "CT" else "CT"
+
+            label = f"PICK {index + 1}"
+            details = (
+                f"{team_name(game, team)}\n"
+                f"{team_name(game, side_team)} — {side}\n"
+                f"{team_name(game, other_team)} — {other_side}"
+            )
+
+        else:
+            label = "DECIDER"
+            details = "KNIFE ROUND"
+
+        draw.text(
+            (x + 20, y + 225),
+            label,
+            font=font_small,
+            fill=orange
+        )
+
+        draw.text(
+            (x + 20, y + 260),
+            map_name.upper(),
+            font=font_bold,
+            fill=white
+        )
+
+        draw.multiline_text(
+            (x + 20, y + 305),
+            details,
+            font=font_small,
+            fill=muted,
+            spacing=5
+        )
+
+    draw.text(
+        (50, 620),
+        "BLAST STYLE  |  COMPETITIVE MAP VETO",
+        font=font_small,
+        fill=orange
+    )
+
+    output = BytesIO()
+    img.save(output, format="PNG")
+    output.seek(0)
+
+    return output
+
 async def show_turn(chat_id, context, game):
     if game["captains"]["A"] is None or game["captains"]["B"] is None:
         await context.bot.send_message(
@@ -65,14 +201,24 @@ async def show_turn(chat_id, context, game):
         )
         return
 
-    if game["turn_index"] >= len(TURNS):
-        decider = game["remaining"][0]
+    
+if game["turn_index"] >= len(TURNS):
+    decider = game["remaining"][0]
 
-        await context.bot.send_message(
-            chat_id,
-            f"🏆 FINAL VETO\n\n"
-            f"{team_name(game, 'A')} VS {team_name(game, 'B')}"
+    card = make_veto_card(game, decider)
+
+    await context.bot.send_photo(
+        chat_id=chat_id,
+        photo=card,
+        caption=(
+            f"🏆 FINAL VETO\n"
+            f"{team_name(game, 'A')} VS "
+            f"{team_name(game, 'B')}"
         )
+    )
+
+    return
+
 
         for team in ("A", "B"):
             map_name = game["picks"][team]
