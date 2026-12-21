@@ -65,47 +65,52 @@ async def show_turn(chat_id, context, game):
         )
         return
 
-    if game["turn_index"] >= len(TURNS):
-        decider = game["remaining"][0]
+    turns = game["turns"]
+
+    if game["turn_index"] >= len(turns):
+        match_format = game["format"]
 
         await context.bot.send_message(
             chat_id,
-            f"🏆 FINAL VETO\n\n"
+            f"🏆 FINAL VETO {match_format}\n\n"
             f"{team_name(game, 'A')} VS {team_name(game, 'B')}"
         )
 
-        for team in ("A", "B"):
-            map_name = game["picks"][team]
+        for pick in game["picks"]:
+            map_name = pick["map"]
+            team = pick["team"]
             side_info = game["sides"][map_name]
 
             side_team = side_info["team"]
             side = side_info["side"]
-            other_team = opposite(side_team)
-            other_side = "T" if side == "CT" else "CT"
 
             caption = (
                 f"🗺 {map_name.upper()}\n\n"
                 f"{team_name(game, team)} — PICK\n"
-                f"{team_name(game, side_team)} — {side}\n"
+                f"{team_name(game, side_team)} — {side}"
             )
 
             await context.bot.send_photo(
                 chat_id=chat_id,
                 photo=MAP_IMAGES[map_name],
-                caption=caption
+                caption=caption,
             )
 
-        await context.bot.send_photo(
-            chat_id=chat_id,
-            photo=MAP_IMAGES[decider],
-            caption = (
-    f"🏆 DECIDER: {decider.upper()}\n\n"
-    f"🔪 KNIFE ROUND"
+        if game["remaining"]:
+            decider = game["remaining"][0]
+
+            await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=MAP_IMAGES[decider],
+                caption=(
+                    f"🏆 DECIDER: {decider.upper()}\n\n"
+                    f"🔪 KNIFE ROUND"
+                ),
             )
-        )
+
         return
 
-    action, team = TURNS[game["turn_index"]]
+    action, team = turns[game["turn_index"]]
     game["phase"] = action
     game["current_team"] = team
 
@@ -116,7 +121,7 @@ async def show_turn(chat_id, context, game):
             buttons.append(
                 InlineKeyboardButton(
                     map_name,
-                    callback_data=f"{action}:{i}"
+                    callback_data=f"{action}:{i}",
                 )
             )
 
@@ -125,12 +130,16 @@ async def show_turn(chat_id, context, game):
         for i in range(0, len(buttons), 2)
     ]
 
-    action_name = "БАНИТ" if action == "ban" else "ВЫБИРАЕТ КАРТУ"
+    action_name = (
+        "БАНИТ"
+        if action == "ban"
+        else "ВЫБИРАЕТ КАРТУ"
+    )
 
     await context.bot.send_message(
         chat_id,
         f"🎮 {team_name(game, team)} — {action_name}",
-        reply_markup=InlineKeyboardMarkup(keyboard)
+        reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
 
@@ -143,12 +152,28 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    text = " ".join(context.args)
-    parts = text.split(" vs ")
+    if len(context.args) < 3:
+        await update.message.reply_text(
+            "Формат команды:\n"
+            "/v bo1 Team A vs Team B\n"
+            "/v bo3 Team A vs Team B\n"
+            "/v bo5 Team A vs Team B"
+        )
+        return
+
+    match_format = context.args[0].lower()
+    text = " ".join(context.args[1:])
+    parts = text.split(" vs ", 1)
+
+    if match_format not in ("bo1", "bo3", "bo5"):
+        await update.message.reply_text(
+            "Выбери формат: BO1, BO3 или BO5."
+        )
+        return
 
     if len(parts) != 2 or not all(p.strip() for p in parts):
         await update.message.reply_text(
-            "Формат команды:\n/veto Team A vs Team B"
+            "Формат команды:\n/v bo3 Team A vs Team B"
         )
         return
 
@@ -158,7 +183,36 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    turns = {
+        "bo1": [
+            ("ban", "A"),
+            ("ban", "B"),
+            ("ban", "A"),
+            ("ban", "B"),
+            ("ban", "A"),
+            ("ban", "B"),
+        ],
+        "bo3": [
+            ("ban", "A"),
+            ("ban", "B"),
+            ("pick", "A"),
+            ("pick", "B"),
+            ("ban", "A"),
+            ("ban", "B"),
+        ],
+        "bo5": [
+            ("ban", "A"),
+            ("ban", "B"),
+            ("pick", "A"),
+            ("pick", "B"),
+            ("pick", "A"),
+            ("pick", "B"),
+        ],
+    }
+
     GAMES[chat.id] = {
+        "format": match_format.upper(),
+        "turns": turns[match_format],
         "teams": {
             "A": parts[0].strip(),
             "B": parts[1].strip(),
@@ -169,7 +223,7 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
         },
         "remaining": MAPS.copy(),
         "bans": [],
-        "picks": {},
+        "picks": [],
         "sides": {},
         "turn_index": 0,
         "phase": "waiting",
@@ -178,7 +232,7 @@ async def veto(update: Update, context: ContextTypes.DEFAULT_TYPE):
     }
 
     await update.message.reply_text(
-        f"⚔️ ВЕТО BO3\n\n"
+        f"⚔️ ВЕТО {match_format.upper()}\n\n"
         f"Команда A: {parts[0].strip()}\n"
         f"Команда B: {parts[1].strip()}\n\n"
         "Теперь капитаны должны зарегистрироваться:\n"
@@ -277,7 +331,8 @@ async def button_handler(
         await query.edit_message_text("Сейчас ход недоступен.")
         return
 
-    action, team = TURNS[game["turn_index"]]
+    turns = game["turns"]
+    action, team = turns[game["turn_index"]]
 
     if user_id != game["captains"][team]:
         await query.answer(
@@ -293,7 +348,10 @@ async def button_handler(
         return
 
     if map_name not in game["remaining"]:
-        await query.answer("Эта карта уже недоступна.", show_alert=True)
+        await query.answer(
+            "Эта карта уже недоступна.",
+            show_alert=True,
+        )
         return
 
     game["remaining"].remove(map_name)
@@ -309,12 +367,14 @@ async def button_handler(
         await show_turn(chat_id, context, game)
         return
 
-    game["picks"][team] = map_name
+    game["picks"].append({
+        "team": team,
+        "map": map_name,
+    })
+
     game["pending_map"] = map_name
     game["side_team"] = opposite(team)
     game["phase"] = "side"
-
-    side_team = opposite(team)
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -325,10 +385,9 @@ async def button_handler(
 
     await query.edit_message_text(
         f"🗺 {team_name(game, team)} выбрала {map_name}!\n\n"
-        f"Теперь {team_name(game, side_team)} выбирает сторону:",
+        f"Теперь {team_name(game, opposite(team))} выбирает сторону:",
         reply_markup=keyboard,
     )
-
 
 async def cancel_veto(
     update: Update,
