@@ -62,6 +62,28 @@ def load_stats():
     return {}
 
 
+async def stat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not STATS:
+        await update.message.reply_text("Статистика пока пустая.")
+        return
+
+    lines = ["📊 СТАТИСТИКА КОМАНД\n"]
+
+    for name, data in STATS.items():
+        matches = data["matches"]
+        wins = data["wins"]
+        losses = data["losses"]
+        winrate = wins / matches * 100 if matches else 0
+
+        lines.append(
+            f"🏆 {name}\n"
+            f"Матчей: {matches}\n"
+            f"Побед: {wins}\n"
+            f"Поражений: {losses}\n"
+            f"Винрейт: {winrate:.1f}%\n"
+        )
+
+    await update.message.reply_text("\n".join(lines))
 def save_stats():
     with open(STATS_FILE, "w", encoding="utf-8") as file:
         json.dump(STATS, file, ensure_ascii=False, indent=4)
@@ -682,6 +704,7 @@ async def main():
     app.add_handler(CallbackQueryHandler(button_handler))
     application.add_handler(CommandHandler("result", result))
     application.add_handler(CommandHandler("r", result))
+    application.add_handler(CommandHandler("stat", stat))
 
     await app.initialize()
     await app.start()
